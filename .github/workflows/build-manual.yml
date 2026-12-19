@@ -12,6 +12,7 @@ on:
         description: "Branch or tag to build"
         required: false
         default: main
+  pull_request:
 
 permissions:
   contents: read
@@ -93,6 +94,16 @@ jobs:
           npm ci
           npx tauri build --no-bundle
           cargo build --manifest-path src-tauri/Cargo.toml --release --bins
+      - name: Portable ZIP
+        shell: pwsh
+        run: |
+          $out = "src-tauri/target/release/portable"
+          New-Item -ItemType Directory -Force -Path "$out/data" | Out-Null
+          Copy-Item "src-tauri/target/release/a2tools-dps-meter.exe" "$out/"
+          Copy-Item "src/data/*.json" "$out/data/"
+          Set-Content -Path "$out/portable.txt" -Value "A2Tools DPS Meter portable: settings, history and capture logs stay in this folder."
+          Compress-Archive -Path "$out/*" -DestinationPath "A2Tools-DPS-Meter-portable-windows.zip" -Force
+          Get-ChildItem "$out" -Recurse | Select-Object FullName, Length
       - name: Upload binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -101,4 +112,10 @@ jobs:
             src-tauri/target/release/a2tools-dps-meter.exe
             src-tauri/target/release/a2tools-hotkeys.exe
             src-tauri/target/release/a2t-probe.exe
+          if-no-files-found: error
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: portable-windows
+          path: A2Tools-DPS-Meter-portable-windows.zip
           if-no-files-found: error
