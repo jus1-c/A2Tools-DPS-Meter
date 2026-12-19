@@ -256,7 +256,7 @@ impl CaptureDispatcher {
         let mut last_on_locked_device_ms: i64 = 0;
         let mut elsewhere: HashMap<String, (u32, i64)> = HashMap::new();
         // The game server's address, as last told to DataStorage.
-        let mut last_game_host: Option<std::net::IpAddr> = None;
+        let mut last_game_host: Option<std::net::Ipv4Addr> = None;
         // Wall clock minus capture clock. Npcap sets its clock from the
         // system's once, when the driver loads, and the two drift apart over
         // days; a fight is over 10 s after its last hit by the wall clock.
@@ -487,13 +487,11 @@ impl CaptureDispatcher {
                 if cap.src_port != port {
                     continue;
                 }
-                if cap.src_ip.is_some() && cap.src_ip != last_game_host {
-                    last_game_host = cap.src_ip;
-                    let v4 = match cap.src_ip {
-                        Some(std::net::IpAddr::V4(v4)) => Some(v4),
-                        _ => None,
-                    };
-                    self.data_storage.set_game_host(v4);
+                if let Some(std::net::IpAddr::V4(v4)) = cap.src_ip
+                    && last_game_host != Some(v4)
+                {
+                    last_game_host = Some(v4);
+                    self.data_storage.set_game_host(Some(v4));
                 }
             }
 
