@@ -155,6 +155,26 @@ fn flow_key(cap: &CapturedPayload) -> String {
     )
 }
 
+/// Noise flows that are not the game: Discord voice on Cloudflare, QUIC, local
+/// discovery, and loopback (a duplicate mirror of the game stream on this
+/// capture).
+fn unnecessary(cap: &CapturedPayload) -> bool {
+    let loopback = |ip: Option<std::net::IpAddr>| ip.is_some_and(|i| i.is_loopback());
+    if loopback(cap.src_ip) || loopback(cap.dst_ip) {
+        return true;
+    }
+    if !matches!(cap.transport, Transport::Udp) {
+        return false;
+    }
+    // Discord voice on Cloudflare. The legacy 50000-50032 range is left in:
+    // it overlaps client ephemeral ports and could drop a game flow.
+    let voice = |p: u16| (19294..=19344).contains(&p);
+    // SSDP, mDNS, LLMNR, NetBIOS, DHCP.
+    let discovery = |p: u16| matches!(p, 1900 | 5353 | 5355 | 137 | 138 | 67 | 68);
+    voice(cap.src_port) || voice(cap.dst_port) || discovery(cap.src_port) || discovery(cap.dst_port)
+        || cap.src_port == 443 || cap.dst_port == 443
+}
+
 /// A TLS record header at the start of a segment: encrypted traffic is not
 /// game framing and must not be walked as if it were.
 fn looks_like_tls(data: &[u8]) -> bool {
@@ -216,7 +236,7 @@ impl CaptureTap {
     /// sequence number. A capture with reordering can duplicate a frame;
     /// upgrade to `TcpOrder` when that matters.
     pub fn on_packet(&mut self, cap: &CapturedPayload) {
-        if !enabled() {
+        if !enabled() || unnecessary(cap) {
             return;
         }
         let ts = cap.capture_time_ms().unwrap_or_else(now_ms);
@@ -307,6 +327,46 @@ mod tests {
         assert!(text.contains("\"type\":\"packet\""), "{text}");
         assert!(text.contains("\"type\":\"frame\""), "{text}");
         assert!(text.contains("\"category\":\"target\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn noise_flows_are_not_recorded() {
+        let _turn = SERIAL.lock().unwrap();
+        let dir = std::env::temp_dir().join("a2tools-traffic-test-noise");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        set_enabled(true, &dir);
+        let mut tap = CaptureTap::default();
+        fn send(tap: &mut CaptureTap, proto: Transport, dst_port: u16, data: Vec<u8>) {
+            let mut c = cap();
+            c.transport = proto;
+            c.dst_port = dst_port;
+            c.data = data;
+            tap.on_packet(&c);
+        }
+        send(&mut tap, Transport::Udp, 19322, vec![0xDE, 0xAD]);
+        send(&mut tap, Transport::Udp, 443, vec![0xBE, 0xEF]);
+        send(&mut tap, Transport::Udp, 1900, vec![0xCA, 0xFE]);
+        let mut local = cap();
+        local.src_ip = Some("127.0.0.1".parse().unwrap());
+        local.dst_ip = Some("127.0.0.1".parse().unwrap());
+        tap.on_packet(&local);
+        // The game server's UDP ping stays, and so does the TCP game stream.
+        send(&mut tap, Transport::Udp, 9999, vec![0x01, 0x02]);
+        tap.on_packet(&cap());
+        set_enabled(false, &dir);
+        let text = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+            .collect::<String>();
+        assert!(text.contains("\"dstPort\":9999"), "{text}");
+        assert!(text.contains("\"type\":\"frame\""), "{text}");
+        assert_eq!(text.matches("\"category\":\"target\"").count(), 1, "{text}");
+        for dropped in ["19322", "443", "1900", "127.0.0.1", "DEAD", "BEEF", "CAFE"] {
+            assert!(!text.contains(dropped), "{dropped} leaked: {text}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

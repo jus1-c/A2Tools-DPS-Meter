@@ -190,19 +190,21 @@ pub fn gzip(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Every capture the packet logger has written, newest first.
 pub fn find_captures(app_data_dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = match std::fs::read_dir(app_data_dir) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("packets_") && n.ends_with(".txt"))
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    out.sort();
+    let mut out = Vec::new();
+    // Current logs live in `logs/`; older ones sit at the data root.
+    for dir in [crate::logging::logs_dir(app_data_dir), app_data_dir.to_path_buf()] {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        out.extend(
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("packets_") && n.ends_with(".txt"))
+                }),
+        );
+    }
+    out.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     out.reverse();
     out
 }

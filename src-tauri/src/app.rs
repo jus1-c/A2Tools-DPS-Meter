@@ -1587,7 +1587,7 @@ fn update_settings(
     }
     if state.settings.set(&key, &value) {
         if key == crate::logging::watchdog::SETTING {
-            crate::logging::watchdog::set_enabled(&app, &state.app_data_dir, value == "true");
+            crate::logging::watchdog::set_enabled(&app, &crate::logging::ensure_logs_dir(&state.app_data_dir), value == "true");
         }
         if key == ALL_TARGETS_WINDOW_KEY {
             apply_all_targets_window(&state, &value);
@@ -1811,7 +1811,7 @@ fn set_language(app: tauri::AppHandle, state: tauri::State<'_, AppState>, langua
 
 #[tauri::command]
 fn set_debug_logging(app: tauri::AppHandle, state: tauri::State<'_, AppState>, enabled: bool) {
-    logging::logger::set_debug_enabled(enabled, &state.app_data_dir);
+    logging::logger::set_debug_enabled(enabled, &logging::ensure_logs_dir(&state.app_data_dir));
     state.settings.set("dpsMeter.debugLoggingEnabled", if enabled { "true" } else { "false" });
     // The windows as they are now, so a log started to catch a window
     // problem has their state from the start.
@@ -1858,7 +1858,7 @@ async fn set_crash_dumps(on: bool) -> Result<bool, String> {
 
 #[tauri::command]
 fn set_packet_logging(state: tauri::State<'_, AppState>, enabled: bool) {
-    logging::logger::set_packet_log_enabled(enabled, &state.app_data_dir);
+    logging::logger::set_packet_log_enabled(enabled, &logging::ensure_logs_dir(&state.app_data_dir));
     state.settings.set("dpsMeter.saveRawPackets", if enabled { "true" } else { "false" });
 }
 
@@ -4719,7 +4719,7 @@ pub fn run() {
             // log has the windows as they were when it went wrong.
             let debug_by_env = crate::window_diagnostics::debug_log_requested();
             if debug_by_env || settings.get("dpsMeter.debugLoggingEnabled").as_deref() == Some("true") {
-                logging::logger::set_debug_enabled(true, &app_data_dir);
+                logging::logger::set_debug_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
                 // The windows once they are up and placed.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -4736,15 +4736,15 @@ pub fn run() {
                 // captured packet and classified game frame beside the meter,
                 // and keep every file for the whole investigation.
                 logging::traffic::set_keep_all(true);
-                logging::traffic::set_enabled(true, &app_data_dir);
+                logging::traffic::set_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
             }
             if settings.get("dpsMeter.saveRawPackets").as_deref() == Some("true") {
-                logging::logger::set_packet_log_enabled(true, &app_data_dir);
+                logging::logger::set_packet_log_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
             }
             // Says which part of the meter stopped, should one (#205): off
             // unless turned on in Advanced (on in test builds).
             if logging::watchdog::wanted(settings.get(logging::watchdog::SETTING).as_deref()) {
-                logging::watchdog::start(app.handle().clone(), app_data_dir.clone());
+                logging::watchdog::start(app.handle().clone(), logging::ensure_logs_dir(&app_data_dir));
             }
             // The game on another PC, its traffic mirrored here (#84).
             crate::capture::pcap_capturer::set_mirrored(settings.get("dpsMeter.mirroredCapture").as_deref() == Some("true"));
