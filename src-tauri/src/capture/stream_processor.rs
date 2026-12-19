@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 
-use crate::combat::data_storage::{DataStorage, DutyOffer, NoDamageHit};
+use crate::combat::data_storage::{
+    BINGO_SAFE_NPC, BINGO_UNSAFE_NPC, DataStorage, DutyOffer, NoDamageHit,
+};
 use crate::combat::death_recap::{self, Killer};
 use crate::entity::damage_packet::ParsedDamagePacket;
 use crate::entity::job_class::JobClass;
@@ -342,6 +344,8 @@ impl StreamProcessor {
         self.parse_death_packet(packet);
         self.parse_zone_change_packet(packet);
         self.parse_map_load_packet(packet);
+        // Where the local player stands, for Ludra's bingo board.
+        self.parse_local_position_packet(packet);
         if let Some(run) = dungeon_state(packet) {
             self.data_storage.note_dungeon_state(run);
         }
@@ -854,6 +858,97 @@ impl StreamProcessor {
         let map_id = parse_u32_le(packet, offset + 6) as i32;
         self.data_storage.note_map_load(map_id);
     }
+
+    // ===== LOCAL PLAYER POSITION (09 38, 1A 37, 1B 37) =====
+
+    /// Where the local player stands, for Ludra's bingo pad. `09 38` is the
+    /// party snapshot (a primary record plus an optional list of the other
+    /// members); `1A 37` and `1B 37` are one entity's move. Only the local
+    /// player's record is kept: the board draws one dot.
+    fn parse_local_position_packet(&self, packet: &[u8]) {
+        let length_info = read_varint(packet, 0);
+        if length_info.length <= 0 {
+            return;
+        }
+        let offset = length_info.length as usize;
+        let Some(opcode) = packet.get(offset..offset + 2) else { return };
+        let at = self.override_timestamp.unwrap_or_else(crate::clock::now_ms);
+        match opcode {
+            [0x09, 0x38] => self.parse_party_positions(packet, offset + 2, at),
+            [0x1A, 0x37] | [0x1B, 0x37] => self.parse_entity_position(packet, offset + 2, at),
+            _ => {}
+        }
+    }
+
+    /// `09 38`: the record's header changed between builds (the bytes before
+    /// its `00 01 02` separator vary), so this walks the stable part and
+    /// anchors on that separator. After it come the primary entity and its
+    /// four floats (heading, x, y, z), then, when the snapshot carries one, a
+    /// list of `entity, x, y, z` entries.
+    fn parse_party_positions(&self, packet: &[u8], start: usize, at: i64) {
+        let mut p = start;
+        if try_read_varint(packet, &mut p).is_none() || p + 2 > packet.len() {
+            return;
+        }
+        p += 2;
+        if try_read_varint(packet, &mut p).is_none() || packet.get(p..p + 3) != Some(&[0x00, 0x01, 0x02]) {
+            return;
+        }
+        p += 3;
+        let primary = read_varint(packet, p);
+        if primary.length <= 0 {
+            return;
+        }
+        p += primary.length as usize;
+        let (Some(x), Some(y)) = (f32_at(packet, p + 4), f32_at(packet, p + 8)) else {
+            return;
+        };
+        self.data_storage.note_local_position(primary.value, x, y, at);
+        p += 16;
+
+        // A step/radius and a flag follow, then the optional member list.
+        if try_read_varint(packet, &mut p).is_none() || p >= packet.len() {
+            return;
+        }
+        p += 1;
+        if p >= packet.len() {
+            return;
+        }
+        // The list's own marker (10000 in every observed snapshot).
+        if try_read_varint(packet, &mut p).is_none() || p >= packet.len() {
+            return;
+        }
+        let count = read_varint(packet, p);
+        if count.length <= 0 || !(0..=64).contains(&count.value) {
+            return;
+        }
+        p += count.length as usize;
+        for _ in 0..count.value {
+            let entry = read_varint(packet, p);
+            if entry.length <= 0 {
+                return;
+            }
+            p += entry.length as usize;
+            let (Some(x), Some(y)) = (f32_at(packet, p), f32_at(packet, p + 4)) else {
+                return;
+            };
+            self.data_storage.note_local_position(entry.value, x, y, at);
+            p += 12;
+        }
+    }
+
+    /// `1A 37` / `1B 37`: `<entity> <2 bytes> <x f32> <y f32> <z f32> ...`.
+    fn parse_entity_position(&self, packet: &[u8], start: usize, at: i64) {
+        let entity = read_varint(packet, start);
+        if entity.length <= 0 {
+            return;
+        }
+        let p = start + entity.length as usize + 2;
+        if let (Some(x), Some(y)) = (f32_at(packet, p), f32_at(packet, p + 4)) {
+            self.data_storage.note_local_position(entity.value, x, y, at);
+        }
+    }
+
 
     // ===== DEATH PACKET (41 36) =====
 
@@ -1554,6 +1649,16 @@ impl StreamProcessor {
         // Mob type / boss flag / HP still come from the existing scan, which
         // anchors on the model field this cursor now sits on.
         let code = self.extract_and_register_mob_type(packet, offset, real_actor_id);
+
+        // Ludra's bingo tiles are ordinary `41 36` spawns: the NPC code says
+        // safe or unsafe, and the spawn carries the tile's world position.
+        if let Some(npc) = code
+            && (npc == BINGO_SAFE_NPC || npc == BINGO_UNSAFE_NPC)
+            && let (Some(x), Some(y)) = (f32_at(packet, offset + 11), f32_at(packet, offset + 15))
+        {
+            let at = self.override_timestamp.unwrap_or_else(crate::clock::now_ms);
+            self.data_storage.note_bingo_tile(npc, x, y, real_actor_id, at);
+        }
 
         // A monster's summon names a player too, the one it targets: a Blazing
         // Totem linked to the player it burned, and its Burn ticks on them
@@ -3116,6 +3221,11 @@ fn parse_u32_le(data: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes([
         data[offset], data[offset + 1], data[offset + 2], data[offset + 3],
     ])
+}
+
+fn f32_at(data: &[u8], offset: usize) -> Option<f32> {
+    let bytes = data.get(offset..offset + 4)?;
+    Some(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
 fn is_valid_skill_code(skill_code: i32) -> bool {
@@ -6764,5 +6874,46 @@ mod tests {
         assert_eq!((w.result, w.missing, w.end), (Outcome::Missed, 140, 5_000));
         assert_eq!(w.ended, End::Death);
         assert_eq!(storage.stagger_gauge(MINIBOSS), None);
+    }
+
+    #[test]
+    fn a_ludra_tile_spawn_places_the_safe_cell() {
+        let (storage, mut p) = processor();
+        // `41 36 <entity 5> <5 mask bytes> <npc u32 LE> 00 02 <x> <y> <z>`:
+        // the safe tile seen at -300, -20150 in the 2026-12-20 capture.
+        let mut spawn = vec![0x41, 0x36, 0x05];
+        spawn.extend([0x04, 0x20, 0x00, 0x00, 0x00]);
+        spawn.extend(2_920_771u32.to_le_bytes());
+        spawn.extend([0x00, 0x02]);
+        spawn.extend((-300.0f32).to_le_bytes());
+        spawn.extend((-20_150.0f32).to_le_bytes());
+        spawn.extend(77_106.0f32.to_le_bytes());
+        p.parse_summon_spawn_at(&spawn, 2);
+        assert_eq!(storage.bingo_snapshot().unwrap().safe, 20);
+    }
+
+    #[test]
+    fn a_party_snapshot_gives_the_local_player_position() {
+        let (storage, p) = processor();
+        storage.set_local_player_id(Some(10_567));
+        storage.note_bingo_tile(2_920_771, -300.0, -20_150.0, 1, 1_000);
+        // 09 38 with the local player fifth in the member list (2026-12-20).
+        p.parse_local_position_packet(&hex(
+            "7C0938C5DB060604831B000102C752D475F7425A1F25C4520A98C6139A9647BE1501904E069C035C4B56C474A399C600999647EB04A3A05BC4E75098C6009996479E3A0CAE56C4F60A99C600999647AF41008B70C42FB497C600999647C7525A1F25C4520A98C6139A9647827910AF4EC460DB97C6139A9647",
+        ));
+        let local = storage.bingo_snapshot().unwrap().local.unwrap();
+        assert!((local.x + 660.49).abs() < 0.01);
+        assert!((local.y + 19_461.16).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_single_position_record_gives_the_local_player_position() {
+        let (storage, p) = processor();
+        storage.set_local_player_id(Some(10_567));
+        storage.note_bingo_tile(2_920_771, -300.0, -20_150.0, 1, 1_000);
+        p.parse_local_position_packet(&hex("181A37C752000028C635C4E34D98C6139A9647B98D"));
+        let local = storage.bingo_snapshot().unwrap().local.unwrap();
+        assert!((local.x + 727.10).abs() < 0.01);
+        assert!((local.y + 19_494.94).abs() < 0.01);
     }
 }

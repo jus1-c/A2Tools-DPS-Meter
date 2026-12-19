@@ -677,6 +677,57 @@ html:not(.detailsWindow):not(.historyWindow):not(.settingsWindow) .meter {
 body:not(.noStatColours) .bossHpText .bossHpStag { color: var(--metric-stagger); }
 .bossHpText .bossHpStag:empty { display: none; }
 
+/* ---------- bingo board (Ludra) ---------- */
+
+/* The board replaces the DPS rows as the main meter's only view. */
+.meter > .list { display: none; }
+.meter > .meterFooter .metricToggleBtn { display: none; }
+
+.bingoPanel { display: block; padding: 8px; }
+html.detailsWindow .bingoPanel,
+html.historyWindow .bingoPanel,
+html.settingsWindow .bingoPanel { display: none !important; }
+
+.bingoBoard {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(6, 1fr);
+  gap: 4px;
+  width: min(100%, 270px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+
+.bingoCell {
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.055);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.bingoCell.isSafe {
+  background: rgba(110, 231, 160, 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    0 0 10px rgba(110, 231, 160, 0.55);
+}
+
+.bingoDot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 2px rgba(9, 13, 24, 0.72),
+    0 0 8px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  transition: left 180ms linear, top 180ms linear;
+}
+
+.bingoDot[hidden] { display: none; }
+
 /* ---------- player rows ---------- */
 
 .list {

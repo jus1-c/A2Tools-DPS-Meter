@@ -80,6 +80,72 @@ pub struct DutyOffer {
     pub state: u8,
 }
 
+/// Ludra's bingo board, as the meter heard it: the safe tile's 0-based cell
+/// (row-major, north first) and where the local player last stood. The board
+/// is fixed 6x6, 600 units per cell, north = -y.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BingoSnapshot {
+    pub safe: u8,
+    pub spawned_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local: Option<BingoLocal>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BingoLocal {
+    pub x: f32,
+    pub y: f32,
+    pub at_ms: i64,
+}
+
+/// NPC code of the one safe tile in a bingo board.
+pub(crate) const BINGO_SAFE_NPC: i32 = 2_920_771;
+/// NPC code of the 35 other tiles. Not needed for the overlay, but a board is
+/// made of both and this keeps the code next to its meaning.
+pub(crate) const BINGO_UNSAFE_NPC: i32 = 2_920_772;
+/// Tile centres: `(x, y)` of the north-west cell, then 6 steps of 600.
+const BINGO_ORIGIN_X: f32 = -1_500.0;
+const BINGO_ORIGIN_Y: f32 = -21_950.0;
+const BINGO_STEP: f32 = 600.0;
+const BINGO_COLS: i32 = 6;
+/// How long a parsed board stays on screen after its last tile spawn. The
+/// trial's wipe lands about 20 s after the board appears.
+const BINGO_LIFETIME_MS: i64 = 20_000;
+/// Tiles farther apart than this are a new board, not the same one resumed.
+const BINGO_BOARD_GAP_MS: i64 = 2_000;
+
+#[derive(Default)]
+struct BingoState {
+    safe: Option<u8>,
+    spawned_at_ms: i64,
+    last_tile_ms: i64,
+    /// Which entity reported each tile, to tell a duplicate from the next
+    /// board's identical cell.
+    seen: HashMap<(i32, u8), i64>,
+    local: Option<(i32, f32, f32, i64)>,
+}
+
+impl BingoState {
+    fn reset_board(&mut self, at_ms: i64) {
+        self.safe = None;
+        self.spawned_at_ms = at_ms;
+        self.last_tile_ms = at_ms;
+        self.seen.clear();
+    }
+}
+
+/// The grid cell a board tile centre maps to, or `None` off the board.
+fn bingo_cell(x: f32, y: f32) -> Option<u8> {
+    let col = ((x - BINGO_ORIGIN_X) / BINGO_STEP).round() as i32;
+    let row = ((y - BINGO_ORIGIN_Y) / BINGO_STEP).round() as i32;
+    if !(0..BINGO_COLS).contains(&col) || !(0..BINGO_COLS).contains(&row) {
+        return None;
+    }
+    Some((row * BINGO_COLS + col) as u8)
+}
+
 /// The Daily Duty board: its offers, the next reset (unix ms, moved on when
 /// played through it), and the reset the game sent it with.
 #[derive(Debug, Clone)]
@@ -632,6 +698,7 @@ const RECENT_CASTS: usize = 4096;
 pub struct DataStorage {
     inner: RwLock<Inner>,
     damage_generation: AtomicI64,
+    /// Bumped when the bingo board or the local player's position changes.
     /// Wall-clock ms of the last damage record — gates the zone-change lull check.
     last_damage_ms: AtomicI64,
     /// Wall-clock ms of the last honored zone-change reset — debounce.
@@ -709,6 +776,8 @@ pub struct DataStorage {
     kda: Mutex<Kda>,
     /// What you have selected (`capture::target`), for plugins.
     target: Mutex<TargetState>,
+    /// Ludra's bingo board as the latest tile spawns described it.
+    bingo: Mutex<BingoState>,
 }
 
 /// Your target as plugins hear it: the entity and, for a player, their record.
@@ -1201,6 +1270,7 @@ impl DataStorage {
             flight_powers: Mutex::new(Default::default()),
             kda: Mutex::new(Kda::default()),
             target: Mutex::new(TargetState::default()),
+            bingo: Mutex::new(BingoState::default()),
         }
     }
 
@@ -2665,6 +2735,61 @@ impl DataStorage {
 
     pub fn local_player_id(&self) -> Option<i64> {
         self.inner.read().local_player_id
+    }
+
+    /// One Ludra bingo tile's `41 36` spawn: its NPC code (`2920771` safe,
+    /// `2920772` unsafe) and its world position. The 36 tiles of a board arrive
+    /// together; the first tile of a new board (a gap, or the same cell from
+    /// another entity) starts a clean board, and the safe cell is known as
+    /// soon as its packet arrives.
+    pub fn note_bingo_tile(&self, npc: i32, x: f32, y: f32, entity: i32, at_ms: i64) {
+        if npc != BINGO_SAFE_NPC && npc != BINGO_UNSAFE_NPC {
+            return;
+        }
+        let Some(cell) = bingo_cell(x, y) else { return };
+        let mut st = self.bingo.lock();
+        // A board is spawned at once. Anything later is another board, unless
+        // the same entity's record was simply repeated.
+        if st.spawned_at_ms != 0
+            && (at_ms - st.last_tile_ms > BINGO_BOARD_GAP_MS
+                || st.seen.get(&(entity, cell)).is_some_and(|&t| t != at_ms))
+        {
+            st.reset_board(at_ms);
+        }
+        if st.spawned_at_ms == 0 {
+            st.spawned_at_ms = at_ms;
+        }
+        st.last_tile_ms = at_ms;
+        st.seen.insert((entity, cell), at_ms);
+        if npc == BINGO_SAFE_NPC {
+            st.safe = Some(cell);
+        }
+    }
+
+    /// Where the local player stood, from a party position snapshot or a
+    /// single position record. Only the local player is kept: the bingo
+    /// overlay draws one dot.
+    pub fn note_local_position(&self, entity: i32, x: f32, y: f32, at_ms: i64) {
+        let local = self.inner.read().local_player_id.and_then(|id| i32::try_from(id).ok());
+        if local != Some(entity) {
+            return;
+        }
+        self.bingo.lock().local = Some((entity, x, y, at_ms));
+    }
+
+    /// The board to draw, or `None` when there is none (or it has expired).
+    pub fn bingo_snapshot(&self) -> Option<BingoSnapshot> {
+        let st = self.bingo.lock();
+        let safe = st.safe?;
+        let now = now_ms();
+        if st.last_tile_ms == 0 || now - st.last_tile_ms > BINGO_LIFETIME_MS {
+            return None;
+        }
+        Some(BingoSnapshot {
+            safe,
+            spawned_at_ms: st.spawned_at_ms,
+            local: st.local.map(|(_, x, y, at_ms)| BingoLocal { x, y, at_ms }),
+        })
     }
 
     /// The Odyle energy the game sent: basic (spent first, recharged every
@@ -4911,6 +5036,10 @@ impl DataStorage {
         inner.hp_floored_ids.clear();
         inner.heal_storage.clear();
         inner.current_target = 0;
+        drop(inner);
+        let mut bingo = self.bingo.lock();
+        bingo.reset_board(0);
+        bingo.local = None;
     }
 
     /// Clear only the per-segment combat/damage aggregates, preserving player
@@ -7601,6 +7730,51 @@ mod tests {
         assert_eq!(s.stated_server("Alt"), Some(0));
         s.note_self_server(1102);
         assert_eq!(s.own_server(), 1102);
+    }
+
+    #[test]
+    fn bingo_cells_are_row_major_from_the_north_west() {
+        assert_eq!(bingo_cell(-1500.0, -21950.0), Some(0));
+        // The two safe tiles seen in the 2026-12-20 capture.
+        assert_eq!(bingo_cell(-300.0, -20150.0), Some(20));
+        assert_eq!(bingo_cell(-900.0, -19550.0), Some(25));
+        assert_eq!(bingo_cell(1500.0, -18950.0), Some(35));
+        assert_eq!(bingo_cell(-2100.0, -21950.0), None);
+        assert_eq!(bingo_cell(1500.0, -18350.0), None);
+    }
+
+    #[test]
+    fn bingo_tile_spawns_build_a_board_and_it_expires() {
+        crate::clock::set_override(Some(1_000));
+        let s = DataStorage::new();
+        // A board is 36 tiles spawned in one burst; only the safe one is kept.
+        s.note_bingo_tile(BINGO_UNSAFE_NPC, -1500.0, -21950.0, 1, 1_000);
+        s.note_bingo_tile(BINGO_SAFE_NPC, -300.0, -20150.0, 2, 1_000);
+        assert_eq!(s.bingo_snapshot().unwrap().safe, 20);
+
+        // The local player's dot.
+        s.set_local_player_id(Some(10_567));
+        s.note_local_position(10_567, -660.49, -19_461.16, 1_100);
+        s.note_local_position(42, 0.0, 0.0, 1_100);
+        let local = s.bingo_snapshot().unwrap().local.unwrap();
+        assert!((local.x + 660.49).abs() < 0.01);
+        assert!((local.y + 19_461.16).abs() < 0.01);
+
+        // The trial's wipe lands about 20 s after the board appears.
+        crate::clock::set_override(Some(21_001));
+        assert!(s.bingo_snapshot().is_none());
+        crate::clock::set_override(None);
+    }
+
+    #[test]
+    fn a_second_bingo_board_replaces_the_first() {
+        crate::clock::set_override(Some(177_000));
+        let s = DataStorage::new();
+        s.note_bingo_tile(BINGO_SAFE_NPC, -300.0, -20150.0, 1, 1_000);
+        // The next board's safe tile, 176 s later (the two known spawns).
+        s.note_bingo_tile(BINGO_SAFE_NPC, -900.0, -19550.0, 2, 177_000);
+        assert_eq!(s.bingo_snapshot().unwrap().safe, 25);
+        crate::clock::set_override(None);
     }
 
 }

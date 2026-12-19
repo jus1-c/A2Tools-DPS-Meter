@@ -479,6 +479,7 @@ class DpsApp {
       return;
     }
     this.elList = document.querySelector(".list:not(.barPreviewList)");
+    this.elBingoPanel = document.querySelector(".bingoPanel");
     this.elBossName = document.querySelector(".bossName");
     this.elBossName.textContent = this.getDefaultTargetLabel();
     this._lastRenderedTargetLabel = this.elBossName.textContent;
@@ -562,6 +563,10 @@ class DpsApp {
         );
       },
     });
+
+    this.bingoUI = typeof createBingoBoard === "function"
+      ? createBingoBoard({ root: this.elBingoPanel })
+      : null;
 
 
     const withBacklog = (text) => {
@@ -1678,7 +1683,9 @@ class DpsApp {
       partyGeneration,
       zoneGeneration,
       instanceGeneration,
+      bingo,
     } = this.buildRowsFromPayload(raw);
+    this.guarded("bingo board", () => this.bingoUI?.update?.(bingo));
     // Boss mode with no boss engaged: say what it is waiting for. The rows of
     // the last fight can still be on screen (the meter keeps them), so this
     // goes by the target alone. Set before anything below can return early,
@@ -1953,7 +1960,7 @@ class DpsApp {
     // and was built again every 2 s, its bars growing back from nothing
     // (2.1.10 to 2.1.12: MattTheHuman, 5FXAHQ; STUY27, WCXMXN).
     const list = this.elList;
-    if (!list || typeof list.querySelectorAll !== "function" || this.isCollapse || this._windowHidden) return;
+    if (!list || typeof list.querySelectorAll !== "function" || list.offsetParent === null || this.isCollapse || this._windowHidden) return;
     const shown = [...list.querySelectorAll(".item")].filter((el) => el.style.display !== "none" && el.offsetHeight > 0).length;
     if (shown > 0) {
       this._blankSince = 0;
@@ -2013,6 +2020,7 @@ class DpsApp {
     const partyGeneration = Math.trunc(Number(payload?.partyGeneration)) || 0;
     const zoneGeneration = Math.trunc(Number(payload?.zoneGeneration)) || 0;
     const instanceGeneration = Math.trunc(Number(payload?.instanceGeneration)) || 0;
+    const bingo = payload?.bingo && typeof payload.bingo === "object" ? payload.bingo : null;
 
     return {
       rows,
@@ -2032,6 +2040,7 @@ class DpsApp {
       partyGeneration,
       zoneGeneration,
       instanceGeneration,
+      bingo,
     };
   }
 
