@@ -22,7 +22,7 @@
 //! from the map's menu, sends nothing.
 
 /// A boss on the map.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BossOnMap {
     /// The game's WorldMapFieldNamed id.
     pub id: u32,
@@ -31,7 +31,7 @@ pub struct BossOnMap {
     pub time_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BossMap {
     pub map_id: u32,
     /// The two bytes before the map id: 0 so far, perhaps the server when an

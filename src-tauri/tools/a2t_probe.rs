@@ -436,12 +436,102 @@ fn main() -> ExitCode {
             );
         }
 
+        "frames" => {
+            let want: Option<String> = value_of("--opcode").map(|s| {
+                let parts: Vec<u8> = s
+                    .split(|c: char| !c.is_ascii_hexdigit())
+                    .filter(|p| !p.is_empty())
+                    .filter_map(|p| u8::from_str_radix(p, 16).ok())
+                    .collect();
+                parts.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+            });
+            let unknown = args.iter().any(|a| a == "--unknown");
+            let flow = value_of("--flow");
+            let lines = read_jsonl(&args[1]);
+            let mut shown = 0;
+            let mut total = 0;
+            for line in lines.iter().filter(|v| v["type"] == "frame") {
+                total += 1;
+                if !frame_matches(line, want.as_deref(), unknown, flow.as_deref()) {
+                    continue;
+                }
+                println!("{line}");
+                shown += 1;
+                if shown >= limit {
+                    break;
+                }
+            }
+            println!("\n{shown} shown of {total} frames");
+        }
+
+        "flows" => {
+            let lines = read_jsonl(&args[1]);
+            let mut flows: HashMap<String, (usize, usize, String, String, i64, i64)> = HashMap::new();
+            for line in lines.iter().filter(|v| v["type"] == "packet") {
+                let key = format!(
+                    "{} {}:{}>{}:{}",
+                    line["proto"].as_str().unwrap_or("?"),
+                    line["srcIp"].as_str().unwrap_or("?"),
+                    line["srcPort"].as_u64().unwrap_or(0),
+                    line["dstIp"].as_str().unwrap_or("?"),
+                    line["dstPort"].as_u64().unwrap_or(0)
+                );
+                let ts = line["ts"].as_i64().unwrap_or(0);
+                let len = line["len"].as_u64().unwrap_or(0) as usize;
+                let e = flows.entry(key).or_insert((0, 0, String::new(), String::new(), ts, ts));
+                e.0 += 1;
+                e.1 += len;
+                if e.2.is_empty() {
+                    e.2 = line["srcIp"].as_str().unwrap_or("?").into();
+                }
+                if e.3.is_empty() {
+                    e.3 = line["dstIp"].as_str().unwrap_or("?").into();
+                }
+                e.4 = e.4.min(ts);
+                e.5 = e.5.max(ts);
+            }
+            let mut rows: Vec<_> = flows.into_iter().collect();
+            rows.sort_by_key(|(_, (_, bytes, _, _, _, _))| std::cmp::Reverse(*bytes));
+            println!("  packets      bytes  first..last (ms)  flow");
+            for (flow, (packets, bytes, _, _, first, last)) in rows.iter().take(limit) {
+                println!("  {packets:>8}  {bytes:>10}  {first}..{last}  {flow}");
+            }
+        }
+
         other => {
             eprintln!("unknown command {other:?}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Read a capture-all JSONL file, skipping any line that is not JSON.
+fn read_jsonl(path: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().filter_map(|l| serde_json::from_str(l.trim()).ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Whether a frame record matches the `frames` filters.
+fn frame_matches(line: &serde_json::Value, opcode: Option<&str>, unknown: bool, flow: Option<&str>) -> bool {
+    if line["type"] != "frame" {
+        return false;
+    }
+    if unknown && line["view"]["kind"] != "unknown" {
+        return false;
+    }
+    if let Some(op) = opcode {
+        if line["view"]["opcode"] != op {
+            return false;
+        }
+    }
+    if let Some(flow) = flow {
+        if !line["flow"].as_str().is_some_and(|f| f.contains(flow)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn load_item_ids(path: &str) -> Option<HashSet<u32>> {
@@ -478,6 +568,33 @@ a2t-probe — explore the structure of an AION 2 packet capture
       Values present in one capture and not the other. Change ONE thing in game
       between the two and the field you are hunting falls out of this list.
 
+  a2t-probe frames <traffic.jsonl> [--unknown] [--opcode XX XX] [--flow TEXT] [--limit N]
+      Classified game frames from the capture-all log: known records as JSON,
+      unknown opcodes as hex.
+
+  a2t-probe flows <traffic.jsonl> [--limit N]
+      Every captured flow with its packet and byte count, busiest first.
+
 Captures are packets_*.txt from the meter (Settings -> Diagnostics -> Enable
 packet logging). Offsets are into the decoded packet, so they feed straight back
 into `dump --at`.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(kind: &str, opcode: &str, flow: &str) -> serde_json::Value {
+        serde_json::json!({ "type": "frame", "flow": flow, "view": { "kind": kind, "opcode": opcode } })
+    }
+
+    #[test]
+    fn frame_filters_pick_unknown_opcodes_and_flows() {
+        let unknown = frame("unknown", "E5 A2", "eth0 1:2>3:4");
+        let known = frame("known", "04 38", "eth0 1:2>3:4");
+        assert!(frame_matches(&unknown, None, true, None));
+        assert!(!frame_matches(&known, None, true, None));
+        assert!(frame_matches(&unknown, Some("E5 A2"), false, Some("eth0")));
+        assert!(!frame_matches(&unknown, Some("04 38"), false, None));
+        assert!(!frame_matches(&unknown, None, false, Some("other")));
+    }
+}

@@ -218,6 +218,7 @@ impl DpsCalculator {
             && self.last_dps_snapshot.is_some()
         {
             let mut snap = self.last_dps_snapshot.as_ref().unwrap().clone();
+            snap.bingo = self.data_storage.bingo_snapshot();
             self.finalize_rows(&mut snap);
             return snap;
         }
@@ -669,6 +670,7 @@ impl DpsCalculator {
             dps_data.target_total_damage = target_max_hp;
             dps_data.target_current_hp = 0;
         }
+        dps_data.bingo = self.data_storage.bingo_snapshot();
         self.last_dps_snapshot = Some(dps_data.clone());
         self.finalize_rows(&mut dps_data);
         dps_data
@@ -772,6 +774,7 @@ impl DpsCalculator {
     /// `last_dps_snapshot`: a party row kept there outlived the party, and
     /// one added only on a fresh result vanished on the next cached one.
     fn finalize_rows(&self, dps_data: &mut DpsData) {
+        dps_data.bingo = self.data_storage.bingo_snapshot();
         dps_data.party_generation = self.data_storage.party_generation();
         (dps_data.zone_generation, dps_data.instance_generation) = self.data_storage.zone_generations();
         // Under a Train time limit the fight is the player's alone.

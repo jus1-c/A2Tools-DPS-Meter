@@ -58,6 +58,9 @@ pub struct DpsData {
     pub zone_generation: u64,
     #[serde(default)]
     pub instance_generation: u64,
+    /// Ludra's bingo board and the local player's last known position on it.
+    #[serde(default)]
+    pub bingo: Option<crate::combat::data_storage::BingoSnapshot>,
 }
 
 impl DpsData {
@@ -81,6 +84,7 @@ impl DpsData {
             party_generation: 0,
             zone_generation: 0,
             instance_generation: 0,
+            bingo: None,
         }
     }
 }

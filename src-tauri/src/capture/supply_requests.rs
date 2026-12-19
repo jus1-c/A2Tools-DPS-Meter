@@ -22,7 +22,7 @@
 
 /// One board: what it is, its window, and the requests on it (Gather/
 /// SupplyRequest ids, the same for every player on the server).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Board {
     pub id: u32,
     pub tab: u8,

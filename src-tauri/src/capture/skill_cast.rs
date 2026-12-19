@@ -33,7 +33,7 @@
 //! skill-used record, so this is the one record of a skill going off.
 
 /// One `02 38`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct SkillCast {
     pub caster: i32,
     /// The byte after the caster: which optional fields come at the end.

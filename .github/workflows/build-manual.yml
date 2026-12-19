@@ -1,0 +1,125 @@
+name: Manual build
+
+# A build you can run by hand from Actions, for a branch or a tag, with the
+# binaries and installers kept as downloads. Not a release: nothing here
+# signs or publishes anything.
+#
+#   gh workflow run build-manual.yml --ref feature/ludra-bingo-capture
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to build"
+        required: false
+        default: main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Linux build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: manual-linux
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: npm
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Frontend data
+        run: |
+          mkdir -p public/i18n public/data public/src/data
+          cp -r src/data/i18n/* public/i18n/
+          cp src/data/skill_icons.json src/data/dot_skill_ids.json public/data/
+          cp src/data/skill_icons.json src/data/dot_skill_ids.json public/src/data/
+      - name: Build
+        run: |
+          npm ci
+          cargo build --manifest-path src-tauri/Cargo.toml --bin a2tools-hotkeys --release
+          npx tauri build --no-bundle
+          # Only the extra tools: building the meter again would drop Tauri's
+          # custom-protocol feature, leaving an exe that asks for localhost:1420.
+          cargo build --manifest-path src-tauri/Cargo.toml --release --bin a2t-probe
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-binaries
+          path: |
+            src-tauri/target/release/a2tools-dps-meter
+            src-tauri/target/release/a2tools-hotkeys
+            src-tauri/target/release/a2t-probe
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: manual-windows
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: npm
+      - name: Frontend data
+        shell: bash
+        run: |
+          mkdir -p public/i18n public/data public/src/data
+          cp -r src/data/i18n/* public/i18n/
+          cp src/data/skill_icons.json src/data/dot_skill_ids.json public/data/
+          cp src/data/skill_icons.json src/data/dot_skill_ids.json public/src/data/
+      - name: Build
+        shell: bash
+        run: |
+          npm ci
+          npx tauri build --no-bundle
+          # Only the extra tools: building the meter again would drop Tauri's
+          # custom-protocol feature, leaving an exe that asks for localhost:1420.
+          cargo build --manifest-path src-tauri/Cargo.toml --release --bin a2tools-hotkeys --bin a2t-probe
+      - name: Portable ZIP
+        shell: pwsh
+        run: |
+          $out = "src-tauri/target/release/portable"
+          New-Item -ItemType Directory -Force -Path "$out/data" | Out-Null
+          Copy-Item "src-tauri/target/release/a2tools-dps-meter.exe" "$out/"
+          Copy-Item "src/data/*.json" "$out/data/"
+          Set-Content -Path "$out/portable.txt" -Value "A2Tools DPS Meter portable: settings, history and capture logs stay in this folder."
+          Compress-Archive -Path "$out/*" -DestinationPath "A2Tools-DPS-Meter-portable-windows.zip" -Force
+          Get-ChildItem "$out" -Recurse | Select-Object FullName, Length
+      - name: Upload binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-binaries
+          path: |
+            src-tauri/target/release/a2tools-dps-meter.exe
+            src-tauri/target/release/a2tools-hotkeys.exe
+            src-tauri/target/release/a2t-probe.exe
+          if-no-files-found: error
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: portable-windows
+          path: A2Tools-DPS-Meter-portable-windows.zip
+          if-no-files-found: error

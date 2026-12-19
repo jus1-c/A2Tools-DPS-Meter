@@ -1587,7 +1587,7 @@ fn update_settings(
     }
     if state.settings.set(&key, &value) {
         if key == crate::logging::watchdog::SETTING {
-            crate::logging::watchdog::set_enabled(&app, &state.app_data_dir, value == "true");
+            crate::logging::watchdog::set_enabled(&app, &crate::logging::ensure_logs_dir(&state.app_data_dir), value == "true");
         }
         if key == ALL_TARGETS_WINDOW_KEY {
             apply_all_targets_window(&state, &value);
@@ -1811,7 +1811,7 @@ fn set_language(app: tauri::AppHandle, state: tauri::State<'_, AppState>, langua
 
 #[tauri::command]
 fn set_debug_logging(app: tauri::AppHandle, state: tauri::State<'_, AppState>, enabled: bool) {
-    logging::logger::set_debug_enabled(enabled, &state.app_data_dir);
+    logging::logger::set_debug_enabled(enabled, &logging::ensure_logs_dir(&state.app_data_dir));
     state.settings.set("dpsMeter.debugLoggingEnabled", if enabled { "true" } else { "false" });
     // The windows as they are now, so a log started to catch a window
     // problem has their state from the start.
@@ -1858,7 +1858,7 @@ async fn set_crash_dumps(on: bool) -> Result<bool, String> {
 
 #[tauri::command]
 fn set_packet_logging(state: tauri::State<'_, AppState>, enabled: bool) {
-    logging::logger::set_packet_log_enabled(enabled, &state.app_data_dir);
+    logging::logger::set_packet_log_enabled(enabled, &logging::ensure_logs_dir(&state.app_data_dir));
     state.settings.set("dpsMeter.saveRawPackets", if enabled { "true" } else { "false" });
 }
 
@@ -4264,9 +4264,23 @@ fn decode_replay_hex(hex: &str) -> Option<Vec<u8>> {
 /// The identifier the settings live under (tauri.conf.json), for reading
 /// `dpsMeter.runAsAdmin` before Tauri starts.
 const IDENTIFIER: &str = "com.a2tools.dps-meter";
+/// The file that marks an unpacked portable copy: its settings, history and
+/// capture logs stay beside the meter instead of under `%APPDATA%`.
+const PORTABLE_MARKER: &str = "portable.txt";
 /// The argument a meter restarting itself as administrator passes: its own
 /// process id, to wait for (it holds the one-meter lock until it has closed).
 const AFTER_ARG: &str = "--after";
+
+/// The folder beside `exe` when it carries the portable marker, else None.
+fn portable_data_dir_for(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER).is_file().then(|| dir.to_path_buf())
+}
+
+/// The folder beside this executable for a portable copy, else None.
+fn portable_data_dir() -> Option<std::path::PathBuf> {
+    portable_data_dir_for(&std::env::current_exe().ok()?)
+}
 
 /// Before anything starts: a meter started by one restarting itself as
 /// administrator waits for that one to close; one set to run as
@@ -4495,9 +4509,13 @@ pub fn run() {
             if let Some(main) = app.get_webview_window("main") {
                 platform::window::joined(&main, platform::ProcessGroup::Meter);
             }
-            // Resolve data directory
-            let app_data_dir = app.path().app_data_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            // Resolve data directory. A portable copy keeps everything,
+            // capture logs included, beside its executable.
+            let portable = portable_data_dir();
+            let app_data_dir = portable.clone().unwrap_or_else(|| {
+                app.path().app_data_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            });
             let _ = std::fs::create_dir_all(&app_data_dir);
             // A restore downloaded from the supporter backup goes into place
             // before anything below reads the files.
@@ -4701,7 +4719,7 @@ pub fn run() {
             // log has the windows as they were when it went wrong.
             let debug_by_env = crate::window_diagnostics::debug_log_requested();
             if debug_by_env || settings.get("dpsMeter.debugLoggingEnabled").as_deref() == Some("true") {
-                logging::logger::set_debug_enabled(true, &app_data_dir);
+                logging::logger::set_debug_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
                 // The windows once they are up and placed.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -4713,13 +4731,20 @@ pub fn run() {
                     }
                 });
             }
+            if portable.is_some() {
+                // A portable capture copy needs no Settings click: log every
+                // captured packet and classified game frame beside the meter,
+                // and keep every file for the whole investigation.
+                logging::traffic::set_keep_all(true);
+                logging::traffic::set_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
+            }
             if settings.get("dpsMeter.saveRawPackets").as_deref() == Some("true") {
-                logging::logger::set_packet_log_enabled(true, &app_data_dir);
+                logging::logger::set_packet_log_enabled(true, &logging::ensure_logs_dir(&app_data_dir));
             }
             // Says which part of the meter stopped, should one (#205): off
             // unless turned on in Advanced (on in test builds).
             if logging::watchdog::wanted(settings.get(logging::watchdog::SETTING).as_deref()) {
-                logging::watchdog::start(app.handle().clone(), app_data_dir.clone());
+                logging::watchdog::start(app.handle().clone(), logging::ensure_logs_dir(&app_data_dir));
             }
             // The game on another PC, its traffic mirrored here (#84).
             crate::capture::pcap_capturer::set_mirrored(settings.get("dpsMeter.mirroredCapture").as_deref() == Some("true"));
@@ -5830,6 +5855,18 @@ mod tests {
         assert!(!super::package_hash_matches(&actual.replace('9', "8"), actual));
         assert!(!super::package_hash_matches("", actual));
         assert!(!super::package_hash_matches("9f86d081", "9f86d081"));
+    }
+
+    #[test]
+    fn portable_marker_beside_the_exe_selects_that_folder() {
+        let dir = std::env::temp_dir().join(format!("a2-portable-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("a2tools-dps-meter.exe");
+        assert_eq!(super::portable_data_dir_for(&exe), None);
+        std::fs::write(dir.join("portable.txt"), "portable").unwrap();
+        assert_eq!(super::portable_data_dir_for(&exe), Some(dir.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

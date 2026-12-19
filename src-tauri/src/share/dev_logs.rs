@@ -41,9 +41,10 @@ pub fn files_to_send(app_data_dir: &Path) -> Vec<PathBuf> {
 
 /// The logs a report sends: the debug log, then the newest captures.
 fn log_files(app_data_dir: &Path) -> Vec<PathBuf> {
-    let debug = app_data_dir.join("debug.log");
-    let mut files: Vec<PathBuf> =
-        std::fs::metadata(&debug).is_ok_and(|m| m.is_file() && m.len() > 0).then_some(debug).into_iter().collect();
+    let debug = [crate::logging::logs_dir(app_data_dir).join("debug.log"), app_data_dir.join("debug.log")]
+        .into_iter()
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0));
+    let mut files: Vec<PathBuf> = debug.into_iter().collect();
     let room = SEND_FILES - files.len();
     files.extend(newest_captures(app_data_dir).into_iter().take(room));
     files
@@ -87,19 +88,24 @@ fn crash_dump_name(at: chrono::DateTime<chrono::Local>) -> String {
 const DEBUG_LOG_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn newest_captures(app_data_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(app_data_dir) else { return Vec::new() };
-    let mut files: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("packets_") && n.ends_with(".txt"))
-                && std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
-        })
-        .collect();
-    files.sort();
+    let mut files: Vec<PathBuf> = Vec::new();
+    // Current logs live in `logs/`; older ones sit at the data root.
+    for dir in [crate::logging::logs_dir(app_data_dir), app_data_dir.to_path_buf()] {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        files.extend(
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("packets_") && n.ends_with(".txt"))
+                        && std::fs::metadata(p).map(|m| m.len() > 0).unwrap_or(false)
+                }),
+        );
+    }
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     files.reverse();
     files.truncate(SEND_FILES);
     files
@@ -272,6 +278,22 @@ mod tests {
             std::fs::remove_file(dir.join(f)).unwrap();
         }
         assert_eq!(names(&dir), vec!["debug.log"], "debug logging alone is enough");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn captures_and_debug_log_in_the_logs_folder_are_found() {
+        let dir = std::env::temp_dir().join(format!("a2t-devlogs-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        touch(&logs, "packets_20261001_000000.txt", "a");
+        touch(&logs, "debug.log", "what the meter did");
+        let names: Vec<String> = log_files(&dir)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["debug.log", "packets_20261001_000000.txt"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

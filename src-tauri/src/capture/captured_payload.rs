@@ -1,4 +1,11 @@
-/// Raw TCP payload captured from pcap.
+/// The transport protocol a captured payload came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Tcp,
+    Udp,
+}
+
+/// Raw transport payload captured from pcap.
 #[derive(Debug, Clone)]
 pub struct CapturedPayload {
     pub src_port: u16,
@@ -6,10 +13,11 @@ pub struct CapturedPayload {
     pub data: Vec<u8>,
     pub device_name: Option<String>,
     pub captured_at_ms: i64,
-    pub src_ip: Option<std::net::Ipv4Addr>,
-    pub dst_ip: Option<std::net::Ipv4Addr>,
+    pub src_ip: Option<std::net::IpAddr>,
+    pub dst_ip: Option<std::net::IpAddr>,
     pub tcp_seq: u32,
     pub tcp_ack: u32,
+    pub transport: Transport,
 }
 
 impl CapturedPayload {

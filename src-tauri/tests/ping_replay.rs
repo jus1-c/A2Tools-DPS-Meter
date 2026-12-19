@@ -59,6 +59,7 @@ fn cap(p: &Packet) -> CapturedPayload {
         dst_ip: None,
         tcp_seq: 0,
         tcp_ack: 0,
+        transport: a2tools_dps_meter_lib::capture::captured_payload::Transport::Tcp,
     }
 }
 

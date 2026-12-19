@@ -86,7 +86,7 @@ pub fn stack_limits(json: &str) -> HashMap<u32, u32> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Applied {
     pub entity: i32,
     pub instance: i32,
@@ -101,7 +101,7 @@ pub struct Applied {
     pub restarted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Removal {
     pub instance: i32,
     pub reason: u8,
@@ -109,7 +109,7 @@ pub struct Removal {
     pub by: Option<(i32, u32, u32)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Record {
     Added(Applied),
     Changed(Applied),
