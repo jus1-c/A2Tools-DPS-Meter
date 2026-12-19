@@ -52,7 +52,9 @@ jobs:
           npm ci
           cargo build --manifest-path src-tauri/Cargo.toml --bin a2tools-hotkeys --release
           npx tauri build --no-bundle
-          cargo build --manifest-path src-tauri/Cargo.toml --release --bins
+          # Only the extra tools: building the meter again would drop Tauri's
+          # custom-protocol feature, leaving an exe that asks for localhost:1420.
+          cargo build --manifest-path src-tauri/Cargo.toml --release --bin a2t-probe
       - name: Upload binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -93,7 +95,9 @@ jobs:
         run: |
           npm ci
           npx tauri build --no-bundle
-          cargo build --manifest-path src-tauri/Cargo.toml --release --bins
+          # Only the extra tools: building the meter again would drop Tauri's
+          # custom-protocol feature, leaving an exe that asks for localhost:1420.
+          cargo build --manifest-path src-tauri/Cargo.toml --release --bin a2tools-hotkeys --bin a2t-probe
       - name: Portable ZIP
         shell: pwsh
         run: |
