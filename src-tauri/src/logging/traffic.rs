@@ -32,6 +32,9 @@ const KEEP_TRAFFIC_FILES: usize = 10;
 const MAX_TAP_FLOWS: usize = 512;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// A capture copy keeps every traffic file: the first boss pulls must not
+/// disappear when later sessions roll over.
+static KEEP_ALL: AtomicBool = AtomicBool::new(false);
 static LOGGER: Mutex<Option<TrafficFile>> = Mutex::new(None);
 
 struct TrafficFile {
@@ -58,6 +61,9 @@ fn open_traffic_file(log_dir: &Path) -> Option<(std::io::BufWriter<std::fs::File
 }
 
 fn prune_traffic_files(log_dir: &Path, keep: usize) {
+    if KEEP_ALL.load(Ordering::Relaxed) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(log_dir) else { return };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
@@ -76,6 +82,17 @@ fn prune_traffic_files(log_dir: &Path, keep: usize) {
     for path in files.into_iter().take(doomed) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Keep every traffic file, rather than the newest `KEEP_TRAFFIC_FILES`.
+/// A portable capture copy turns this on at start.
+pub fn set_keep_all(keep: bool) {
+    KEEP_ALL.store(keep, Ordering::SeqCst);
+}
+
+/// Whether every capture file is kept (the portable capture copy).
+pub fn keep_all() -> bool {
+    KEEP_ALL.load(Ordering::Relaxed)
 }
 
 /// Start or stop the capture-all log, in `log_dir`.
@@ -312,6 +329,23 @@ mod tests {
             .collect::<String>();
         assert!(text.contains("\"type\":\"packet\""), "{text}");
         assert!(!text.contains("\"type\":\"frame\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keep_all_never_prunes_traffic_files() {
+        let _turn = SERIAL.lock().unwrap();
+        let dir = std::env::temp_dir().join("a2tools-traffic-test-keepall");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..3 {
+            std::fs::write(dir.join(format!("traffic_2026010{i}_000000.jsonl")), "{}").unwrap();
+        }
+        set_keep_all(true);
+        prune_traffic_files(&dir, 1);
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        set_keep_all(false);
+        assert_eq!(left, 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

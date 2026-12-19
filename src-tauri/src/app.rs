@@ -4733,7 +4733,9 @@ pub fn run() {
             }
             if portable.is_some() {
                 // A portable capture copy needs no Settings click: log every
-                // captured packet and classified game frame beside the meter.
+                // captured packet and classified game frame beside the meter,
+                // and keep every file for the whole investigation.
+                logging::traffic::set_keep_all(true);
                 logging::traffic::set_enabled(true, &app_data_dir);
             }
             if settings.get("dpsMeter.saveRawPackets").as_deref() == Some("true") {
