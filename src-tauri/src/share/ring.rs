@@ -95,6 +95,7 @@ mod tests {
             dst_ip: None,
             tcp_seq: 0,
             tcp_ack: 0,
+            transport: crate::capture::captured_payload::Transport::Tcp,
         }
     }
 

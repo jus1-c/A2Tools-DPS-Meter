@@ -106,6 +106,7 @@ impl FileReplay {
                 dst_ip: None,
                 tcp_seq: 0,
                 tcp_ack: 0,
+                transport: super::captured_payload::Transport::Tcp,
             };
 
             let _ = sender.send(payload).await;

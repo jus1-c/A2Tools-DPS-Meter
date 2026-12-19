@@ -52,7 +52,7 @@ pub enum Change {
 }
 
 /// One item entry, as read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ItemEntry {
     pub item: u32,
     pub total: u64,
@@ -87,7 +87,7 @@ pub struct ItemGained {
 }
 
 /// One drop, as read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Drop {
     pub source: u32,
     pub item: u32,

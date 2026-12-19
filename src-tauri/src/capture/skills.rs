@@ -74,7 +74,7 @@ pub fn parse_levels(packet: &[u8]) -> Option<Vec<SkillLevel>> {
 }
 
 /// One skill learnt, levelled or unlearnt since the whole list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum SkillChange {
     /// `0f 38`: one entry laid out as in `00 51`, then `00 00 <u8>`: a
     /// Stigma learnt or levelled (Assault Mark 17700000 at 1, 17700010 at

@@ -28,7 +28,7 @@
 //! own place: it isn't kept.
 
 /// One place in a table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RankEntry {
     pub rank: u32,
     pub character_id: u32,
@@ -45,7 +45,7 @@ pub struct RankEntry {
     pub grade: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Ranking {
     /// The two bytes before the table: 0 so far.
     pub header: u16,

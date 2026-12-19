@@ -24,7 +24,7 @@
 //! shape is left alone rather than guessed at.
 
 /// One layer's Artifact Siege.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ArtifactWar {
     /// AbyssArtifactEvent id: 1001, 2001.
     pub event_id: u32,
@@ -33,7 +33,7 @@ pub struct ArtifactWar {
     pub until_ms: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum Owner {
     None,
     Elyos,
@@ -62,7 +62,7 @@ impl Owner {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Artifact {
     /// AbyssArtifact id: 1001-1003, 2001-2003.
     pub id: u32,
@@ -76,7 +76,7 @@ impl Artifact {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ArtifactState {
     pub wars: Vec<ArtifactWar>,
     pub artifacts: Vec<Artifact>,

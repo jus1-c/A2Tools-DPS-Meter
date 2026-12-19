@@ -256,7 +256,7 @@ impl CaptureDispatcher {
         let mut last_on_locked_device_ms: i64 = 0;
         let mut elsewhere: HashMap<String, (u32, i64)> = HashMap::new();
         // The game server's address, as last told to DataStorage.
-        let mut last_game_host: Option<std::net::Ipv4Addr> = None;
+        let mut last_game_host: Option<std::net::IpAddr> = None;
         // Wall clock minus capture clock. Npcap sets its clock from the
         // system's once, when the driver loads, and the two drift apart over
         // days; a fight is over 10 s after its last hit by the wall clock.
@@ -267,6 +267,7 @@ impl CaptureDispatcher {
         // and the packets of the one that took the lock, to read again.
         let mut waiting = WaitingFlows::default();
         let mut replay: std::collections::VecDeque<CapturedPayload> = std::collections::VecDeque::new();
+        let mut traffic = crate::logging::traffic::CaptureTap::default();
 
         use crate::logging::watchdog as wd;
         loop {
@@ -281,6 +282,14 @@ impl CaptureDispatcher {
             };
             wd::DISPATCH.enter(wd::DISPATCH_PACKET);
             if self.suspended.load(Ordering::SeqCst) {
+                continue;
+            }
+
+            // Every packet seen, before any gate below, so a flow the meter
+            // has not recognised is still recorded.
+            traffic.on_packet(&cap);
+            // The game parser reads TCP streams only; UDP is logged above.
+            if !matches!(cap.transport, crate::capture::captured_payload::Transport::Tcp) {
                 continue;
             }
 
@@ -480,7 +489,11 @@ impl CaptureDispatcher {
                 }
                 if cap.src_ip.is_some() && cap.src_ip != last_game_host {
                     last_game_host = cap.src_ip;
-                    self.data_storage.set_game_host(cap.src_ip);
+                    let v4 = match cap.src_ip {
+                        Some(std::net::IpAddr::V4(v4)) => Some(v4),
+                        _ => None,
+                    };
+                    self.data_storage.set_game_host(v4);
                 }
             }
 
@@ -589,6 +602,7 @@ impl CaptureDispatcher {
                             dst_ip: cap.dst_ip,
                             tcp_seq: cap.tcp_seq,
                             tcp_ack: cap.tcp_ack,
+                            transport: cap.transport,
                         };
                         // Log raw packet if packet logging is enabled
                         wd::DISPATCH.enter(wd::DISPATCH_PACKET_LOG);
@@ -732,6 +746,7 @@ mod tests {
             dst_ip: None,
             tcp_seq: 0,
             tcp_ack: 0,
+            transport: crate::capture::captured_payload::Transport::Tcp,
         }
     }
 

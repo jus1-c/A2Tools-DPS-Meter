@@ -49,7 +49,7 @@
 use super::stream_processor::read_varint;
 
 /// One of the records above.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Record {
     /// Every title you have, and the ones worn `(category, title)`.
     Titles { owned: Vec<i32>, worn: Vec<(u8, i32)> },

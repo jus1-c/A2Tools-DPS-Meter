@@ -281,6 +281,7 @@ fn prune_packet_logs(log_dir: &std::path::Path, keep: usize) {
 
 pub fn set_packet_log_enabled(enabled: bool, log_dir: &std::path::Path) {
     let prev = PACKET_LOG_ENABLED.swap(enabled, Ordering::SeqCst);
+    super::traffic::set_enabled(enabled, log_dir);
     if enabled && !prev {
         // Before opening a new one, so the new capture is never the thing pruned.
         // A dev build keeps every capture: the developer's own are evidence

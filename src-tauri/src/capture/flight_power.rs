@@ -101,7 +101,7 @@ fn hp_list(packet: &[u8]) -> Option<Vec<HpTail>> {
 }
 
 /// What one `00 8D` says about an entity's flight power.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Reading {
     pub entity: i32,
     pub current: Option<u32>,

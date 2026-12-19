@@ -44,7 +44,7 @@ pub struct Slot {
 }
 
 /// A record of the bar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Record {
     /// The whole bar (`00 56`).
     Whole(Vec<Slot>),

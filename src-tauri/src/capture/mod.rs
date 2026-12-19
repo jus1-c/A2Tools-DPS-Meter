@@ -21,6 +21,7 @@ pub mod loot_rolls;
 pub mod reward_cards;
 pub mod field_bosses;
 pub mod captured_payload;
+pub mod packet_view;
 pub mod evidence_slice;
 pub mod frame_tap;
 pub mod framing;
